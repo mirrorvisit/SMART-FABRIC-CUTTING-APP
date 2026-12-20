@@ -4,28 +4,20 @@ name: Build Smart Fabric Cutting APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Find and extract ZIP
-        run: |
-          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "ZIP file not found"
-            exit 1
-          fi
-          mkdir -p extracted
-          unzip -q "$ZIP" -d extracted
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -33,13 +25,37 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Find and extract Android project ZIP
+        id: extract
+        shell: bash
+        run: |
+          ZIP=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: Project ZIP file not found"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP" -d extracted
+
+          SETTINGS=$(find extracted -type f -name settings.gradle -print -quit)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found inside ZIP"
+            find extracted -maxdepth 5 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Android project found: $PROJECT_DIR"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK
-        run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -48,11 +64,12 @@ jobs:
 
       - name: Build APK
         run: |
-          gradle --no-daemon assembleDebug -p extracted/SmartFabricCuttingAndroid
+          gradle --no-daemon assembleDebug \
+            -p "${{ steps.extract.outputs.project_dir }}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Smart-Fabric-Cutting-APK
-          path: extracted/SmartFabricCuttingAndroid/app/build/outputs/apk/debug/app-debug.apk
+          path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
